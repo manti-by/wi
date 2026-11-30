@@ -140,11 +140,12 @@ produced no error and no failing test.
   `--host`; `--allowed-host` adds names. Preserve that coupling.
 - **Nothing authenticates a client.** A non-loopback bind logs a warning for this
   reason. Do not "fix" the warning by removing it.
-- `resolve_page` checks containment twice: lexically first, so `../secret.md`
-  reports an escape even when the target does not exist, then after
-  canonicalizing both the root and the target, which catches escaping symlinks.
-  Keep both checks; dropping the lexical one makes a missing page and a
-  traversal attempt indistinguishable again.
+- `resolve_page` decides containment canonically for a target that exists, so a
+  `..` running through a symlink still resolves the way the filesystem does.
+  When canonicalization fails the target is missing, and a lexical fold then
+  classifies the name as `OutsideRoot` or `NotFound`. Keep both: dropping the
+  lexical fallback makes `../secret.md` report as a merely missing page, and
+  folding before canonicalizing breaks confined symlink paths.
 - The installer fails closed on every path: a checksum it cannot verify, a
   corrupted archive, a missing `.sha256`, or a symlinked `wi` all abort with
   nothing written. Each case has a test in `.github/scripts/smoke-installer.sh`

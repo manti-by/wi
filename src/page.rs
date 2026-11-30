@@ -633,7 +633,9 @@ fn python_lines(text: &str) -> Vec<&str> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResolveError {
     /// The name points outside the pages root, whether through `..`, an
-    /// absolute path, or a symlink that leaves the directory.
+    /// absolute path, or a symlink that leaves the directory and can be
+    /// resolved. A dangling symlink has no path to canonicalize and is
+    /// reported as [`ResolveError::NotFound`] instead.
     OutsideRoot,
     /// The name stays inside the pages root but no such file exists.
     NotFound,
@@ -643,11 +645,12 @@ pub enum ResolveError {
 ///
 /// The `.md` suffix is optional and a leading `pages/` is stripped.
 ///
-/// Containment is checked twice. The lexical check runs first because a
-/// missing file cannot be canonicalized: `../secret.md` has to report an
-/// escape even when `secret.md` is absent, or the caller would be told the
-/// page is merely missing. The canonicalized check then catches a symlink
-/// inside the root that points out of it.
+/// Containment is decided canonically for a target that exists, which keeps a
+/// `..` running through a symlink meaning what the filesystem says it means.
+/// When canonicalization fails the target is missing, and a lexical fold then
+/// decides whether the name escaped the root or merely missed: `../secret.md`
+/// has to report an escape even though `secret.md` cannot be found, or the
+/// caller would be told the page is merely missing.
 pub fn resolve_page(pages_root: &Path, name: &str) -> Result<PathBuf, ResolveError> {
     let slug = name.trim().strip_prefix("pages/").unwrap_or(name.trim());
     let slug = if slug.ends_with(".md") {
@@ -660,14 +663,12 @@ pub fn resolve_page(pages_root: &Path, name: &str) -> Result<PathBuf, ResolveErr
         .canonicalize()
         .map_err(|_| ResolveError::NotFound)?;
     let candidate = root.join(&slug);
-    if !confined_to(&root, &candidate) {
-        return Err(ResolveError::OutsideRoot);
-    }
 
     match candidate.canonicalize() {
         Ok(target) if target.starts_with(&root) => Ok(target),
         Ok(_) => Err(ResolveError::OutsideRoot),
-        Err(_) => Err(ResolveError::NotFound),
+        Err(_) if confined_to(&root, &candidate) => Err(ResolveError::NotFound),
+        Err(_) => Err(ResolveError::OutsideRoot),
     }
 }
 
@@ -1273,6 +1274,21 @@ mod tests {
         std::fs::write(dir.join("relay.md"), "body").unwrap();
         assert!(resolve_page(&dir, "relay").is_ok());
         assert!(resolve_page(&dir, "pages/relay.md").is_ok());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn resolve_page_follows_a_confined_symlink_before_folding_parent_steps() {
+        let dir = std::env::temp_dir().join(format!("wi-symlink-{}", std::process::id()));
+        let nested = dir.join("deep/sub");
+        std::fs::create_dir_all(&nested).unwrap();
+        std::fs::write(dir.join("relay.md"), "body").unwrap();
+        std::os::unix::fs::symlink(&nested, dir.join("link")).unwrap();
+        assert_eq!(
+            resolve_page(&dir, "link/../../relay.md"),
+            Ok(dir.join("relay.md").canonicalize().unwrap())
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 

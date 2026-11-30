@@ -50,14 +50,17 @@ pub enum ResolveError {
 }
 ```
 
-Containment is still checked, but in two passes, and the order is the fix:
+Containment is still checked, in two passes that apply in different cases:
 
-1. A lexical pass folds `..` and `CurDir` and rejects any path that leaves the
-   root. It has to run first because a non-existent target cannot be
-   canonicalized: `../secret.md` must report an escape even when `secret.md` is
-   absent.
-2. The canonicalized pass keeps the original security guarantee, catching a
-   symlink inside the root that points out of it.
+1. The canonicalized pass decides every target that exists, so a `..` running
+   through a symlink keeps the meaning the filesystem gives it. It also
+   identifies an outward symlink, but only when that symlink's target can be
+   canonicalized — a dangling outward link fails canonicalization and is
+   reported as `NotFound`, not `OutsideRoot`.
+2. Only a target that cannot be canonicalized reaches the lexical pass, which
+   folds `..` and `CurDir` to decide whether the name escaped or merely missed.
+   It has to exist because a non-existent target cannot be canonicalized at all:
+   `../secret.md` must report an escape even when `secret.md` is absent.
 
 ## Step 2 — The tool errors are distinct
 
@@ -89,21 +92,22 @@ let path = match resolve_page(&self.root, name) {
 ## Test Results
 
 ```console
-make ci      cargo fmt --check + clippy --all-targets + 81 tests passed
+make ci      cargo fmt --check + clippy --all-targets + 82 tests passed
 make smoke   stdio and HTTP sessions passed, including traversal rejection
 ```
 
 New coverage: a missing page is `PageNotFound` with the exact new text, an
 escaping name is `PageOutsideRoot` with its own text, traversal through a
-non-existent target is still an escape, an absolute path is an escape, and an
-empty name is a missing page.
+non-existent target is still an escape, an absolute path is an escape, an empty
+name is a missing page, and a `..` that runs through a confined symlink still
+resolves to the file the filesystem names.
 
 ## Follow-ups
 
-- **The Python reference still fuses the message.** `manti-by/odin`
-  `mcp_server/tools/wiki.py` returns `None` from `resolve_page` and cannot
-  distinguish the cases, so a parity diff on this error will fail until it gets
-  the same split.
+- **The Python reference needed the same split.** `manti-by/odin`
+  `mcp_server/tools/wiki.py` returned `None` from `resolve_page` and could not
+  distinguish the cases; it now raises `PageOutsideWikiError` instead, so the
+  two implementations agree again.
 
 ## References
 
