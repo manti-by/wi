@@ -25,7 +25,7 @@ use serde_json::{Value, json};
 use crate::config;
 use crate::corpus::{Corpus, CorpusCache};
 use crate::error::{ToolError, ToolResult};
-use crate::page::{extract_snippets, page_title, resolve_page, summarize_meta};
+use crate::page::{ResolveError, extract_snippets, page_title, resolve_page, summarize_meta};
 use crate::search::tokenize;
 
 /// Name reported to clients during the MCP handshake.
@@ -219,8 +219,15 @@ impl WikiService {
             return Err(ToolError::OperationFailed);
         };
 
-        let path =
-            resolve_page(&self.root, name).ok_or_else(|| ToolError::PageNotFound(name.clone()))?;
+        let path = match resolve_page(&self.root, name) {
+            Ok(path) => path,
+            Err(ResolveError::OutsideRoot) => {
+                return Err(ToolError::PageOutsideRoot(name.clone()));
+            }
+            Err(ResolveError::NotFound) => {
+                return Err(ToolError::PageNotFound(name.clone()));
+            }
+        };
         Ok(std::fs::read_to_string(path)?)
     }
 }
@@ -483,8 +490,29 @@ mod tests {
         assert_eq!(text, "---\ntitle: Relay\n---\n# Body\n");
         assert!(matches!(
             block_on(service.call("wiki_get_page", &json!({"name": "../escape.md"}))),
-            Err(ToolError::PageNotFound(_))
+            Err(ToolError::PageOutsideRoot(_))
         ));
+        cleanup(&service);
+    }
+
+    #[test]
+    fn a_missing_page_is_reported_as_absent() {
+        let service = service_with("missing", &[("a.md", "body")]);
+        let error = block_on(service.call("wiki_get_page", &json!({"name": "README.md"})))
+            .expect_err("a missing page must not resolve");
+        assert_eq!(error.to_string(), "Error: page not found: README.md");
+        cleanup(&service);
+    }
+
+    #[test]
+    fn an_escaping_name_is_reported_as_outside_the_root() {
+        let service = service_with("escape", &[("a.md", "body")]);
+        let error = block_on(service.call("wiki_get_page", &json!({"name": "../secret.md"})))
+            .expect_err("an escaping name must not resolve");
+        assert_eq!(
+            error.to_string(),
+            "Error: path outside wiki directory: ../secret.md"
+        );
         cleanup(&service);
     }
 
