@@ -140,9 +140,12 @@ produced no error and no failing test.
   `--host`; `--allowed-host` adds names. Preserve that coupling.
 - **Nothing authenticates a client.** A non-loopback bind logs a warning for this
   reason. Do not "fix" the warning by removing it.
-- `resolve_page` canonicalizes both the root and the target before the
-  containment check, which is what makes `..`, absolute paths and symlinks safe.
-  Keep both sides canonicalized.
+- `resolve_page` decides containment canonically for a target that exists, so a
+  `..` running through a symlink still resolves the way the filesystem does.
+  When canonicalization fails the target is missing, and a lexical fold then
+  classifies the name as `OutsideRoot` or `NotFound`. Keep both: dropping the
+  lexical fallback makes `../secret.md` report as a merely missing page, and
+  folding before canonicalizing breaks confined symlink paths.
 - The installer fails closed on every path: a checksum it cannot verify, a
   corrupted archive, a missing `.sha256`, or a symlinked `wi` all abort with
   nothing written. Each case has a test in `.github/scripts/smoke-installer.sh`
@@ -153,6 +156,17 @@ produced no error and no failing test.
 
 This is the highest-value thing you can do here, and it is not yet a committed
 script (see `wiki/pages/2026-10-14-differential-testing-parity.md`).
+
+### Intentional divergences
+
+`wiki_get_page` reports `Error: page not found: <name>` for an absent page and
+`Error: path outside wiki directory: <name>` for a rejected escape. The Python
+reference still emits the fused `Error: page not found or path outside wiki
+directory: <name>` for both, because it cannot tell them apart (`resolve_page`
+returns `None`). This is deliberate: the two need different fixes, and the fused
+message hid which one happened. Any parity check that compares that error string
+will diff until `manti-by/odin` is updated to the same split. See
+`wiki/pages/2026-11-30-page-not-found-state.md`.
 
 Fetch the reference:
 

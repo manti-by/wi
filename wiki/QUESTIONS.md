@@ -9,6 +9,21 @@ pages and moves the entry to **Resolved**.
 
 _Newest first. Entry format:_
 
+### Q-003 — Should `manti-by/odin` get the same page-not-found split as WI?
+
+- **Date:** 2026-11-30
+- **Pages:** [[2026-11-30-page-not-found-state]]
+- **Discrepancy:** `AGENTS.md` calls the Python reference the specification and
+  expects error strings to match byte-for-byte. WI now reports `Error: page not
+  found: <name>` and `Error: path outside wiki directory: <name>` separately,
+  while `mcp_server/tools/wiki.py` still emits the fused `Error: page not found
+  or path outside wiki directory: <name>` for both. The divergence is recorded
+  as intentional, but the reference has not been updated, so a parity check on
+  that string fails.
+- **Checked:** The reference's `resolve_page` returns `Path | None`, so it has
+  no way to report the reason; only a signature change can carry the split.
+- **Answer:** _(human writes here)_
+
 ### Q-002 — Should `Cargo.toml`'s `description` still say "OpenWiki MCP server"?
 
 - **Date:** 2026-10-15

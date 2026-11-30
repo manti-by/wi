@@ -69,9 +69,17 @@ pub enum ToolError {
     #[error("Error: query exceeds maximum length of {MAX_QUERY_LENGTH} characters")]
     QueryTooLong,
 
-    /// The named page is absent or resolves outside the pages root.
-    #[error("Error: page not found or path outside wiki directory: {0}")]
+    /// The named page does not exist inside the pages root.
+    #[error("Error: page not found: {0}")]
     PageNotFound(String),
+
+    /// The name resolves outside the pages root.
+    ///
+    /// Separate from [`ToolError::PageNotFound`] because the two conditions
+    /// need different fixes: a missing page is a wrong guess the agent can
+    /// correct with `wiki_search`, while an escape is a rejected input.
+    #[error("Error: path outside wiki directory: {0}")]
+    PageOutsideRoot(String),
 
     /// The requested tool does not exist.
     #[error("Error: Unknown tool {0}")]

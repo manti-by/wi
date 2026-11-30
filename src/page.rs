@@ -6,7 +6,7 @@
 //! how a page reads.
 
 use std::fmt;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use serde::Deserialize;
 use serde::de::{MapAccess, SeqAccess, Visitor};
@@ -629,12 +629,29 @@ fn python_lines(text: &str) -> Vec<&str> {
     lines
 }
 
+/// Why a page name could not be resolved to a readable file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResolveError {
+    /// The name points outside the pages root, whether through `..`, an
+    /// absolute path, or a symlink that leaves the directory and can be
+    /// resolved. A dangling symlink has no path to canonicalize and is
+    /// reported as [`ResolveError::NotFound`] instead.
+    OutsideRoot,
+    /// The name stays inside the pages root but no such file exists.
+    NotFound,
+}
+
 /// Resolves a page name to a file path confined to the pages directory.
 ///
-/// The `.md` suffix is optional and a leading `pages/` is stripped. Both sides
-/// are canonicalized before the containment check, so neither `../` segments
-/// nor a symlinked root can escape the directory.
-pub fn resolve_page(pages_root: &Path, name: &str) -> Option<PathBuf> {
+/// The `.md` suffix is optional and a leading `pages/` is stripped.
+///
+/// Containment is decided canonically for a target that exists, which keeps a
+/// `..` running through a symlink meaning what the filesystem says it means.
+/// When canonicalization fails the target is missing, and a lexical fold then
+/// decides whether the name escaped the root or merely missed: `../secret.md`
+/// has to report an escape even though `secret.md` cannot be found, or the
+/// caller would be told the page is merely missing.
+pub fn resolve_page(pages_root: &Path, name: &str) -> Result<PathBuf, ResolveError> {
     let slug = name.trim().strip_prefix("pages/").unwrap_or(name.trim());
     let slug = if slug.ends_with(".md") {
         slug.to_string()
@@ -642,9 +659,37 @@ pub fn resolve_page(pages_root: &Path, name: &str) -> Option<PathBuf> {
         format!("{slug}.md")
     };
 
-    let root = pages_root.canonicalize().ok()?;
-    let target = root.join(slug).canonicalize().ok()?;
-    target.starts_with(&root).then_some(target)
+    let root = pages_root
+        .canonicalize()
+        .map_err(|_| ResolveError::NotFound)?;
+    let candidate = root.join(&slug);
+
+    match candidate.canonicalize() {
+        Ok(target) if target.starts_with(&root) => Ok(target),
+        Ok(_) => Err(ResolveError::OutsideRoot),
+        Err(_) if confined_to(&root, &candidate) => Err(ResolveError::NotFound),
+        Err(_) => Err(ResolveError::OutsideRoot),
+    }
+}
+
+/// Returns whether `path` stays inside `root` without touching the filesystem.
+///
+/// Components are folded lexically: `..` pops the previous one, and running
+/// out of components means the path climbed above the root.
+fn confined_to(root: &Path, path: &Path) -> bool {
+    let mut folded = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::ParentDir => {
+                if !folded.pop() {
+                    return false;
+                }
+            }
+            Component::CurDir => {}
+            other => folded.push(other.as_os_str()),
+        }
+    }
+    folded.starts_with(root)
 }
 
 #[cfg(test)]
@@ -1227,8 +1272,32 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("wi-resolve-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("relay.md"), "body").unwrap();
-        assert!(resolve_page(&dir, "relay").is_some());
-        assert!(resolve_page(&dir, "pages/relay.md").is_some());
+        assert!(resolve_page(&dir, "relay").is_ok());
+        assert!(resolve_page(&dir, "pages/relay.md").is_ok());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn resolve_page_follows_a_confined_symlink_before_folding_parent_steps() {
+        let dir = std::env::temp_dir().join(format!("wi-symlink-{}", std::process::id()));
+        let nested = dir.join("deep/sub");
+        std::fs::create_dir_all(&nested).unwrap();
+        std::fs::write(dir.join("relay.md"), "body").unwrap();
+        std::os::unix::fs::symlink(&nested, dir.join("link")).unwrap();
+        assert_eq!(
+            resolve_page(&dir, "link/../../relay.md"),
+            Ok(dir.join("relay.md").canonicalize().unwrap())
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn resolve_page_reports_a_missing_page() {
+        let dir = std::env::temp_dir().join(format!("wi-missing-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(resolve_page(&dir, "README.md"), Err(ResolveError::NotFound));
+        assert_eq!(resolve_page(&dir, ""), Err(ResolveError::NotFound));
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -1236,9 +1305,30 @@ mod tests {
     fn resolve_page_rejects_traversal() {
         let dir = std::env::temp_dir().join(format!("wi-traverse-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        assert!(resolve_page(&dir, "../secret.md").is_none());
-        assert!(resolve_page(&dir, "../../etc/passwd").is_none());
-        assert!(resolve_page(&dir, "sub/../../escape.md").is_none());
+        assert_eq!(
+            resolve_page(&dir, "../secret.md"),
+            Err(ResolveError::OutsideRoot)
+        );
+        assert_eq!(
+            resolve_page(&dir, "../../etc/passwd"),
+            Err(ResolveError::OutsideRoot)
+        );
+        assert_eq!(
+            resolve_page(&dir, "sub/../../escape.md"),
+            Err(ResolveError::OutsideRoot)
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn resolve_page_rejects_an_absolute_path() {
+        let dir = std::env::temp_dir().join(format!("wi-absolute-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("relay.md"), "body").unwrap();
+        assert_eq!(
+            resolve_page(&dir, "/etc/passwd"),
+            Err(ResolveError::OutsideRoot)
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 }

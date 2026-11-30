@@ -9,6 +9,8 @@ with `/wiki-sync`; the plugin only scaffolds the wiki.
 
 _Newest first._
 
+- [Split the page-not-found state from the traversal rejection](pages/2026-11-30-page-not-found-state.md) — `wiki_get_page` now says `page not found` or `path outside wiki directory` instead of fusing them, so a missing page is distinguishable from a rejected escape (2026-11-30)
+
 - [stdio transport PR review](pages/2026-10-15-stdio-pr-review.md) — Reviewing and fixing PR#1: `make run` inherited the new default, and the smoke test was coupled to a mutable wiki page (2026-10-15)
 - [Wiki tooling and AGENTS.md](pages/2026-10-15-wiki-tooling-and-agents-file.md) — Wiki + skill setup, stdio as the default transport, and the CI gate running neither tests nor clippy (2026-10-15)
 - [wi — the OpenWiki MCP server](pages/2026-10-14-wi-mcp-server.md) — What the binary is, how it runs, why it exists, and what interface parity means in practice (2026-10-14)
@@ -26,6 +28,8 @@ _Topic clusters maintained by the Consistency Agent; topics with the most pages 
 - [[2026-10-14-wi-mcp-server]] - the port itself and its interface contract
 - [[2026-10-14-differential-testing-parity]] - the method that found the bugs
 - [[2026-10-14-wiki-search-ranking]] - the ranking that had to match exactly
+- [[2026-11-30-page-not-found-state]] - the one deliberate error-text divergence
+  from the reference
 
 ### Delivery
 
@@ -35,6 +39,8 @@ _Topic clusters maintained by the Consistency Agent; topics with the most pages 
 
 ### Open threads
 
+- [[2026-11-30-page-not-found-state]] - the not-found split is not in the Python
+  reference yet, so a parity diff on that error string will fail until it lands
 - [[2026-10-15-wiki-tooling-and-agents-file]] - `serde_yaml` is unmaintained and the
   frontmatter parser depends on its behaviour; no successor has settled
 - [[2026-10-15-wiki-tooling-and-agents-file]] - `Cargo.toml`'s `description` still says
